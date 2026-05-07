@@ -1,5 +1,5 @@
 import {info, warning} from '@actions/core'
-import {generateJwt} from './auth/jwt'
+import {createTokenProvider, TokenProvider} from './auth/jwt'
 import {extractAppMetadata} from './utils/appMetadata'
 import {buildPlatform, fetchJson} from './utils/http'
 import {lookupAppId} from './utils/lookup-app-id'
@@ -38,20 +38,20 @@ export async function submitBuildMetadataUpdates(params: {
   }
 
   const metadata = await extractAppMetadata(params.appPath)
-  const token = generateJwt(
+  const tokenProvider = createTokenProvider(
     params.issuerId,
     params.apiKeyId,
     params.apiPrivateKey
   )
   const platform = buildPlatform(params.appType)
 
-  const appId = await lookupAppId(metadata.bundleId, token)
+  const appId = await lookupAppId(metadata.bundleId, tokenProvider())
   const buildId = await lookupBuildIdWithRetry(
     {
       appId,
       buildNumber: metadata.buildNumber,
       platform,
-      token
+      tokenProvider
     },
     20,
     30000,
@@ -64,21 +64,21 @@ export async function submitBuildMetadataUpdates(params: {
     }
   )
   if (wantsReleaseNotes) {
-    const localizationId = await lookupLocalizationId(buildId, token)
-    await updateReleaseNotes(localizationId, trimmed, token)
+    const localizationId = await lookupLocalizationId(buildId, tokenProvider)
+    await updateReleaseNotes(localizationId, trimmed, tokenProvider())
   }
   if (wantsEncryptionUpdate) {
     await updateEncryptionCompliance(
       buildId,
       parsedEncryption as boolean,
-      token
+      tokenProvider()
     )
   }
 }
 
 async function lookupLocalizationId(
   buildId: string,
-  token: string
+  tokenProvider: TokenProvider
 ): Promise<string> {
   const MAX_ATTEMPTS = 20
   const RETRY_DELAY_MS = 30000
@@ -90,7 +90,7 @@ async function lookupLocalizationId(
       }>(
         // Docs: https://developer.apple.com/documentation/appstoreconnectapi/betabuildlocalizations
         `/builds/${buildId}/betaBuildLocalizations`,
-        token,
+        tokenProvider(),
         'Failed to query beta build localizations.'
       )
 

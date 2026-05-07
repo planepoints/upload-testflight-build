@@ -2,7 +2,7 @@ import {basename} from 'path'
 import {statSync, promises as fs} from 'fs'
 import {warning, info, debug} from '@actions/core'
 import {UploadParams, UploadResult, Uploader} from './types'
-import {generateJwt} from '../auth/jwt'
+import {createTokenProvider} from '../auth/jwt'
 import {buildPlatform, fetchJson} from '../utils/http'
 import {extractAppMetadata} from '../utils/appMetadata'
 import {lookupAppId} from '../utils/lookup-app-id'
@@ -16,7 +16,7 @@ const VISIBILITY_DELAY_MS = 60000 // 1 minute initial wait before polling visibi
 export const appstoreApi: Uploader = {
   async upload(params: UploadParams): Promise<UploadResult> {
     info('Starting App Store API upload backend.')
-    const token = generateJwt(
+    const tokenProvider = createTokenProvider(
       params.issuerId,
       params.apiKeyId,
       params.apiPrivateKey
@@ -34,7 +34,7 @@ export const appstoreApi: Uploader = {
       `Preparing build upload for platform=${platform}, file=${fileName}, size=${fileSize} bytes`
     )
 
-    const appId = await lookupAppId(metadata.bundleId, token)
+    const appId = await lookupAppId(metadata.bundleId, tokenProvider())
     debug(`Resolved appId=${appId} for bundleId=${metadata.bundleId}`)
 
     const buildUpload = await createBuildUpload(
@@ -46,7 +46,7 @@ export const appstoreApi: Uploader = {
         fileName,
         fileSize
       },
-      token
+      tokenProvider()
     )
     debug(
       `Created build upload id=${buildUpload.id}, operations=${buildUpload.uploadOperations.length}`
@@ -54,7 +54,7 @@ export const appstoreApi: Uploader = {
 
     await performUpload(buildUpload, params.appPath)
     info('Finished uploading build chunks.')
-    await completeBuildUpload(buildUpload.fileId, token)
+    await completeBuildUpload(buildUpload.fileId, tokenProvider())
     info('Marked build upload as complete; waiting for processing.')
 
     if (params.waitForProcessing !== false) {
@@ -62,7 +62,7 @@ export const appstoreApi: Uploader = {
         appId,
         buildNumber: metadata.buildNumber,
         platform,
-        token
+        tokenProvider
       })
     } else {
       info('Skipping wait for App Store processing per configuration.')
@@ -284,7 +284,7 @@ async function pollBuildProcessing(params: {
   appId: string
   buildNumber: string
   platform: string
-  token: string
+  tokenProvider: import('../auth/jwt').TokenProvider
 }): Promise<void> {
   await waitForBuildProcessing(params, {
     visibilityAttempts: VISIBILITY_ATTEMPTS,

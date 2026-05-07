@@ -33303,6 +33303,18 @@ function generateJwt(issuerId, apiKeyId, apiPrivateKey, ttlSeconds = 600) {
   const encodedSignature = Buffer.from(signature).toString("base64url");
   return `${signingInput}.${encodedSignature}`;
 }
+function createTokenProvider(issuerId, apiKeyId, apiPrivateKey, ttlSeconds = 600, refreshSafetyMarginSeconds = 60) {
+  let cachedToken;
+  let cachedExpiresAt = 0;
+  return () => {
+    const now = Math.floor(Date.now() / 1e3);
+    if (!cachedToken || now >= cachedExpiresAt - refreshSafetyMarginSeconds) {
+      cachedToken = generateJwt(issuerId, apiKeyId, apiPrivateKey, ttlSeconds);
+      cachedExpiresAt = now + ttlSeconds;
+    }
+    return cachedToken;
+  };
+}
 
 // src/utils/appMetadata.ts
 var import_adm_zip = __toESM(require_adm_zip());
@@ -33499,7 +33511,7 @@ async function lookupBuildIdWithRetry(params, attempts = DEFAULT_ATTEMPTS, delay
       const response = await fetchJson(
         // Docs: https://developer.apple.com/documentation/appstoreconnectapi/builds
         `/builds?${query}`,
-        params.token,
+        params.tokenProvider(),
         "Failed to query builds."
       );
       return response.data?.[0]?.id;
@@ -33514,7 +33526,7 @@ async function lookupBuildState(params) {
   const response = await fetchJson(
     // Docs: https://developer.apple.com/documentation/appstoreconnectapi/builds
     `/builds?${query}`,
-    params.token,
+    params.tokenProvider(),
     "Failed to query builds for processing state."
   );
   return response.data?.[0]?.attributes?.processingState;
@@ -33575,19 +33587,19 @@ async function submitBuildMetadataUpdates(params) {
     return;
   }
   const metadata = await extractAppMetadata(params.appPath);
-  const token = generateJwt(
+  const tokenProvider = createTokenProvider(
     params.issuerId,
     params.apiKeyId,
     params.apiPrivateKey
   );
   const platform3 = buildPlatform(params.appType);
-  const appId = await lookupAppId(metadata.bundleId, token);
+  const appId = await lookupAppId(metadata.bundleId, tokenProvider());
   const buildId = await lookupBuildIdWithRetry(
     {
       appId,
       buildNumber: metadata.buildNumber,
       platform: platform3,
-      token
+      tokenProvider
     },
     20,
     3e4,
@@ -33598,18 +33610,18 @@ async function submitBuildMetadataUpdates(params) {
     }
   );
   if (wantsReleaseNotes) {
-    const localizationId = await lookupLocalizationId(buildId, token);
-    await updateReleaseNotes(localizationId, trimmed, token);
+    const localizationId = await lookupLocalizationId(buildId, tokenProvider);
+    await updateReleaseNotes(localizationId, trimmed, tokenProvider());
   }
   if (wantsEncryptionUpdate) {
     await updateEncryptionCompliance(
       buildId,
       parsedEncryption,
-      token
+      tokenProvider()
     );
   }
 }
-async function lookupLocalizationId(buildId, token) {
+async function lookupLocalizationId(buildId, tokenProvider) {
   const MAX_ATTEMPTS = 20;
   const RETRY_DELAY_MS = 3e4;
   const result = await pollUntil(
@@ -33617,7 +33629,7 @@ async function lookupLocalizationId(buildId, token) {
       const response = await fetchJson(
         // Docs: https://developer.apple.com/documentation/appstoreconnectapi/betabuildlocalizations
         `/builds/${buildId}/betaBuildLocalizations`,
-        token,
+        tokenProvider(),
         "Failed to query beta build localizations."
       );
       return response.data?.[0]?.id;
@@ -33771,7 +33783,7 @@ var VISIBILITY_DELAY_MS = 6e4;
 var appstoreApi = {
   async upload(params) {
     info("Starting App Store API upload backend.");
-    const token = generateJwt(
+    const tokenProvider = createTokenProvider(
       params.issuerId,
       params.apiKeyId,
       params.apiPrivateKey
@@ -33786,7 +33798,7 @@ var appstoreApi = {
     debug(
       `Preparing build upload for platform=${platform3}, file=${fileName}, size=${fileSize} bytes`
     );
-    const appId = await lookupAppId(metadata.bundleId, token);
+    const appId = await lookupAppId(metadata.bundleId, tokenProvider());
     debug(`Resolved appId=${appId} for bundleId=${metadata.bundleId}`);
     const buildUpload = await createBuildUpload(
       {
@@ -33797,21 +33809,21 @@ var appstoreApi = {
         fileName,
         fileSize
       },
-      token
+      tokenProvider()
     );
     debug(
       `Created build upload id=${buildUpload.id}, operations=${buildUpload.uploadOperations.length}`
     );
     await performUpload(buildUpload, params.appPath);
     info("Finished uploading build chunks.");
-    await completeBuildUpload(buildUpload.fileId, token);
+    await completeBuildUpload(buildUpload.fileId, tokenProvider());
     info("Marked build upload as complete; waiting for processing.");
     if (params.waitForProcessing !== false) {
       await pollBuildProcessing({
         appId,
         buildNumber: metadata.buildNumber,
         platform: platform3,
-        token
+        tokenProvider
       });
     } else {
       info("Skipping wait for App Store processing per configuration.");

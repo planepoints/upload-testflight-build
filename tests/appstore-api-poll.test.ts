@@ -18,7 +18,7 @@ describe('lookupBuildState', () => {
       appId: '123',
       buildNumber: '1',
       platform: 'IOS',
-      token: 'token'
+      tokenProvider: () => 'token'
     })
 
     expect(state).toBe('PROCESSING')
@@ -32,9 +32,36 @@ describe('lookupBuildState', () => {
       appId: '123',
       buildNumber: '1',
       platform: 'IOS',
-      token: 'token'
+      tokenProvider: () => 'token'
     })
 
     expect(state).toBeUndefined()
+  })
+
+  it('refreshes token between calls', async () => {
+    fetchJsonMock.mockClear()
+    fetchJsonMock.mockResolvedValue({
+      data: [{attributes: {processingState: 'VALID'}}]
+    })
+
+    let callCount = 0
+    const tokenProvider = () => `token-${++callCount}`
+
+    await lookupBuildState({
+      appId: '123',
+      buildNumber: '1',
+      platform: 'IOS',
+      tokenProvider
+    })
+    await lookupBuildState({
+      appId: '123',
+      buildNumber: '1',
+      platform: 'IOS',
+      tokenProvider
+    })
+
+    expect(fetchJsonMock).toHaveBeenCalledTimes(2)
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toBe('token-1')
+    expect(fetchJsonMock.mock.calls[1]?.[1]).toBe('token-2')
   })
 })

@@ -1,5 +1,5 @@
-import {describe, it, expect} from 'vitest'
-import {generateJwt} from '../src/auth/jwt'
+import {describe, it, expect, vi} from 'vitest'
+import {generateJwt, createTokenProvider} from '../src/auth/jwt'
 
 type JwtParts = {
   header: Record<string, unknown>
@@ -29,6 +29,30 @@ describe('generateJwt', () => {
     })
     expect(typeof parts.payload.exp).toBe('number')
     expect(typeof parts.payload.iat).toBe('number')
+  })
+})
+
+describe('createTokenProvider', () => {
+  it('caches token while not expired', () => {
+    const provider = createTokenProvider('issuer', 'kid', TEST_KEY)
+    const a = provider()
+    const b = provider()
+    expect(a).toBe(b)
+  })
+
+  it('refreshes token after the safety margin elapses', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+      // 60s TTL, 10s refresh margin → must refresh after 50s
+      const provider = createTokenProvider('issuer', 'kid', TEST_KEY, 60, 10)
+      const first = provider()
+      vi.setSystemTime(new Date('2026-01-01T00:00:51Z'))
+      const second = provider()
+      expect(first).not.toBe(second)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
